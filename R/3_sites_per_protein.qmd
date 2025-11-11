@@ -1,0 +1,108 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+suppressPackageStartupMessages({
+    library(dplyr)
+    library(ggplot2)
+    library(here)
+    library(patchwork)
+    library(ggrepel)
+})
+```
+
+# Load data
+```{r}
+gene_info <- readRDS(here::here('data/gene_info.rds'))
+se_insulin <- readRDS(here::here('data/se_insulin.rds'))
+se_exercise <- readRDS(here::here('data/se_exercise.rds'))
+```
+
+# Density
+```{r}
+sites <- gene_info %>% 
+    dplyr::group_by(gene_symbols) %>% 
+    dplyr::summarize(
+        number_of_sites = dplyr::n(),
+        .groups = "drop"
+    ) %>% 
+    dplyr::arrange(desc(number_of_sites)) %>% 
+    #Add labels
+    dplyr::mutate(labs = case_when(
+        dplyr::row_number() <= 10 ~ gene_symbols,
+        TRUE ~ NA_character_
+    ))
+
+#Plot
+ggplot(sites, aes(x = number_of_sites, labels = labs))+
+    geom_density(fill = "gray")+
+    labs(
+        x = "Number of phosphosites",
+        y = "Number of proteins"
+    )+
+    ggrepel::geom_text_repel(
+    data = subset(sites, !is.na(labs)),
+    aes(
+      x = number_of_sites,
+      y = 0,                # position labels along baseline
+      label = labs
+    ),
+    size = 3,
+    segment.size = 0.2,
+    max.overlaps = Inf,
+    min.segment.length = 0.2
+  )
+
+#Save plot
+ggsave(here::here('data/figures/data_validity/density.svg'), width = 250, height = 50, units = "mm")
+```
+
+Number of sites and proteins
+```{r}
+##Insulin
+quantified_insulin <- row.names(SummarizedExperiment::assay(se_insulin))
+gene_info_insulin <- gene_info %>% 
+    dplyr::filter(site_id %in% quantified_insulin) %>% 
+    dplyr::mutate(treatment = "insulin")
+
+number_of_proteins_insulin <- length(unique(gene_info_insulin$gene_symbols))
+number_of_sites_insulin <- length(unique(gene_info_insulin$site_id))
+
+#Exercise
+quantified_exercise <- row.names(SummarizedExperiment::assay(se_exercise))
+gene_info_exercise <- gene_info %>% 
+    dplyr::filter(site_id %in% quantified_exercise)%>% 
+    dplyr::mutate(treatment = "exercise")
+
+number_of_proteins_exercise <- length(unique(gene_info_exercise$gene_symbols))
+number_of_sites_exercise <- length(unique(gene_info_exercise$site_id))
+
+#Combine
+df <- tibble(
+    treatment = rep(c("insulin", "exercise"), each = 2),
+    variable = rep(c("proteins", "sites"), 2),
+    n = c(
+        number_of_proteins_insulin,
+        number_of_sites_insulin,
+        number_of_proteins_exercise,
+        number_of_sites_exercise
+        )
+    )
+
+#Plot
+ggplot(df, aes(x = treatment, y = n, fill = variable))+
+    geom_bar(stat = "identity", position = position_dodge(width = 1))+
+    scale_fill_manual(
+        values = c("sites" = "#ff6361", "proteins" = "#ffa600"),
+        labels = c("sites" = "Number of phosphosites", "proteins" = "Number of proteins")
+    )+
+    scale_x_discrete(labels = c("insulin" = "Insulin", "exercise" = "Exercise"))+
+    labs(
+        x = NULL,
+        y = "Count"
+    )
+
+#Save plot
+ggsave(here::here('data/figures/data_validity/number_of_sites_and_proteins.svg'), width = 75, height = 50, units = "mm")
+```

@@ -1,0 +1,69 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='240.94pt' height='283.46pt' viewBox='0 0 240.94 283.46'>
+<g class='svglite'>
+<defs>
+  <style type='text/css'><![CDATA[
+    .svglite line, .svglite polyline, .svglite polygon, .svglite path, .svglite rect, .svglite circle {
+      fill: none;
+      stroke: #000000;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-miterlimit: 10.00;
+    }
+    .svglite text {
+      white-space: pre;
+    }
+    .svglite g.glyphgroup path {
+      fill: inherit;
+      stroke: none;
+    }
+  ]]></style>
+</defs>
+<rect width='100%' height='100%' style='stroke: none; fill: #FFFFFF;'/>
+<defs>
+  <clipPath id='cpMC4wMHwyNDAuOTR8MC4wMHwyODMuNDY='>
+    <rect x='0.00' y='0.00' width='240.94' height='283.46' />
+  </clipPath>
+</defs>
+<g clip-path='url(#cpMC4wMHwyNDAuOTR8MC4wMHwyODMuNDY=)'>
+<rect x='0.000000000000032' y='0.00' width='240.94' height='283.46' style='stroke-width: 1.07; stroke: #FFFFFF; fill: #FFFFFF;' />
+<rect x='86.99' y='5.48' width='125.33' height='263.73' style='stroke-width: 1.07; stroke: none; fill: #FFFFFF;' />
+<polyline points='121.17,269.21 121.17,5.48 ' style='stroke-width: 1.07; stroke: #D3D3D3; stroke-linecap: butt;' />
+<polyline points='178.14,269.21 178.14,5.48 ' style='stroke-width: 1.07; stroke: #D3D3D3; stroke-linecap: butt;' />
+<circle cx='121.17' cy='185.93' r='7.82' style='stroke-width: 0.71; stroke: #FDD58C; fill: #FDD58C;' />
+<circle cx='121.17' cy='116.52' r='7.82' style='stroke-width: 0.71; stroke: #FEF997; fill: #FEF997;' />
+<circle cx='121.17' cy='47.12' r='1.42' style='stroke-width: 0.71; stroke: #666666; fill: #666666;' />
+<circle cx='178.14' cy='185.93' r='5.80' style='stroke-width: 0.71; stroke: #FDD58C; fill: #FDD58C;' />
+<circle cx='178.14' cy='116.52' r='6.33' style='stroke-width: 0.71; stroke: #FEF997; fill: #FEF997;' />
+<circle cx='178.14' cy='47.12' r='7.64' style='stroke-width: 0.71; stroke: #666666; fill: #666666;' />
+<rect x='104.08' y='241.45' width='34.18' height='27.76' style='stroke-width: 0.43; stroke: none; stroke-linecap: butt; stroke-linejoin: miter; fill: #440154;' />
+<rect x='161.05' y='241.45' width='34.18' height='27.76' style='stroke-width: 0.43; stroke: none; stroke-linecap: butt; stroke-linejoin: miter; fill: #FDE725;' />
+<text x='214.51' y='188.22' style='font-size: 6.40px; font-family: "Arial";' textLength='20.95px' lengthAdjust='spacingAndGlyphs'>ERBB2</text>
+<text x='214.51' y='118.81' style='font-size: 6.40px; font-family: "Arial";' textLength='20.94px' lengthAdjust='spacingAndGlyphs'>FGFR1</text>
+<text x='214.51' y='49.41' style='font-size: 6.40px; font-family: "Arial";' textLength='13.48px' lengthAdjust='spacingAndGlyphs'>SRC</text>
+<text x='121.17' y='275.98' text-anchor='middle' style='font-size: 6.40px; font-family: "Arial";' textLength='3.55px' lengthAdjust='spacingAndGlyphs'>1</text>
+<text x='178.14' y='275.98' text-anchor='middle' style='font-size: 6.40px; font-family: "Arial";' textLength='3.55px' lengthAdjust='spacingAndGlyphs'>2</text>
+<rect x='5.48' y='151.24' width='70.55' height='117.97' style='stroke-width: 1.07; stroke: none; fill: #FFFFFF;' />
+<text transform='translate(17.69,210.23) rotate(-90)' text-anchor='middle' style='font-size: 8.00px; font-family: "Arial";' textLength='65.39px' lengthAdjust='spacingAndGlyphs'>% of phosphosites</text>
+<text transform='translate(26.33,210.23) rotate(-90)' text-anchor='middle' style='font-size: 8.00px; font-family: "Arial";' textLength='69.42px' lengthAdjust='spacingAndGlyphs'>regulated by kinase</text>
+<rect x='32.81' y='156.72' width='19.84' height='17.28' style='stroke-width: 1.07; stroke: none; fill: #FFFFFF;' />
+<circle cx='42.73' cy='165.36' r='1.42' style='stroke-width: 0.71; fill: #000000;' />
+<rect x='32.81' y='174.00' width='19.84' height='17.28' style='stroke-width: 1.07; stroke: none; fill: #FFFFFF;' />
+<circle cx='42.73' cy='182.64' r='4.28' style='stroke-width: 0.71; fill: #000000;' />
+<rect x='32.81' y='191.28' width='19.84' height='17.28' style='stroke-width: 1.07; stroke: none; fill: #FFFFFF;' />
+<circle cx='42.73' cy='199.92' r='5.47' style='stroke-width: 0.71; fill: #000000;' />
+<rect x='32.81' y='208.56' width='19.84' height='17.28' style='stroke-width: 1.07; stroke: none; fill: #FFFFFF;' />
+<circle cx='42.73' cy='217.20' r='6.38' style='stroke-width: 0.71; fill: #000000;' />
+<rect x='32.81' y='225.84' width='19.84' height='18.05' style='stroke-width: 1.07; stroke: none; fill: #FFFFFF;' />
+<circle cx='42.73' cy='234.87' r='7.15' style='stroke-width: 0.71; fill: #000000;' />
+<rect x='32.81' y='243.89' width='19.84' height='19.84' style='stroke-width: 1.07; stroke: none; fill: #FFFFFF;' />
+<circle cx='42.73' cy='253.81' r='7.82' style='stroke-width: 0.71; fill: #000000;' />
+<text x='58.13' y='167.65' style='font-size: 6.40px; font-family: "Arial";' textLength='12.42px' lengthAdjust='spacingAndGlyphs'>25.0</text>
+<text x='58.13' y='184.93' style='font-size: 6.40px; font-family: "Arial";' textLength='12.42px' lengthAdjust='spacingAndGlyphs'>27.5</text>
+<text x='58.13' y='202.21' style='font-size: 6.40px; font-family: "Arial";' textLength='12.42px' lengthAdjust='spacingAndGlyphs'>30.0</text>
+<text x='58.13' y='219.49' style='font-size: 6.40px; font-family: "Arial";' textLength='12.42px' lengthAdjust='spacingAndGlyphs'>32.5</text>
+<text x='58.13' y='237.16' style='font-size: 6.40px; font-family: "Arial";' textLength='12.42px' lengthAdjust='spacingAndGlyphs'>35.0</text>
+<text x='58.13' y='256.10' style='font-size: 6.40px; font-family: "Arial";' textLength='12.42px' lengthAdjust='spacingAndGlyphs'>37.5</text>
+</g>
+</g>
+</svg>

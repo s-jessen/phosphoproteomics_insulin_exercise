@@ -1,0 +1,71 @@
+
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+#source("R/settings.R")
+
+library(tidyverse)
+library(patchwork)
+library(ComplexUpset)
+```
+
+# Load results
+```{r}
+results_insulin <- readRDS(here::here('data/results_insulin.rds'))
+results_exercise <- readRDS(here::here('data/results_exercise.rds'))
+```
+
+Upset plots
+```{r}
+#Function for creating upset plots
+create_upset_plot <- function(results_insulin, results_exercise, direction = c("all", "up", "down")) {
+
+    dir = match.arg(direction)
+
+    #Helper function to extract either up- or downregulated sites, or all together
+    filter_sites <- function(df, dir) {
+    if (dir == "up") {
+      df %>% dplyr::filter(regulated == "+" & l2fc > 0) %>% dplyr::pull(site_id)
+    } else if (dir == "down") {
+      df %>% dplyr::filter(regulated == "+" & l2fc < 0) %>% dplyr::pull(site_id)
+    } else {
+      df %>% dplyr::filter(regulated == "+") %>% dplyr::pull(site_id)
+      }
+    }
+
+    #Pull significant sites
+    sig_insulin <- filter_sites(results_insulin, direction)
+    sig_exercise <- filter_sites(results_exercise, direction)
+    all_sites <- unique(c(sig_insulin, sig_exercise))
+
+    #Collect as overview in tibble
+    upset_data <- dplyr::tibble(
+    site   = all_sites,
+    Insulin    = all_sites %in% sig_insulin,
+    Exercise   = all_sites %in% sig_exercise)
+
+    #Plot
+    ComplexUpset::upset(
+    upset_data,
+    intersect = c("Insulin", "Exercise"),
+    name = "Differentially expressed sites"
+    )
+}
+```
+
+Upset plots
+```{r}
+#Create plots
+upset_plot_all <- create_upset_plot(results_insulin, results_exercise, direction = "all")+
+    labs(title = "All significant sites")
+upset_plot_up <- create_upset_plot(results_insulin, results_exercise, direction = "up")+
+    labs(title = "Upregulated")
+upset_plot_down <- create_upset_plot(results_insulin, results_exercise, direction = "down")+
+    labs(title = "Downregulated")
+
+#Combine plots
+upset_plots_combined <- (upset_plot_all | upset_plot_up | upset_plot_down)
+
+#Save plot
+ggsave(here::here('data/figures/upset_plots/upset_plots.svg'), width = 350, height = 100, units = "mm")
+```

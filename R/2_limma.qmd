@@ -1,0 +1,107 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+suppressPackageStartupMessages({
+    library(dplyr)
+    library(writexl)
+    library(here)
+    library(PhosR)
+    library(limma)
+    library(qvalue)
+})
+
+```
+
+# Load data
+```{r}
+se_insulin <- readRDS(here::here('data/se_insulin.rds'))
+se_exercise <- readRDS(here::here('data/se_exercise.rds'))
+gene_info<- readRDS(here::here('data/gene_info.rds'))
+metadata <- readRDS(here::here('data/metadata.rds'))
+```
+
+# Limma analysis
+```{r}
+se_list <- list("insulin" = se_insulin, "exercise" = se_exercise)
+results_list <- list()
+
+for (sum_exp in names(se_list)) {
+
+    summarized_experiment <- se_list[[sum_exp]]
+
+    #Create design matrix
+    design <- model.matrix(~0 + summarized_experiment$condition)
+    colnames(design) <- c(
+        "post",
+        "pre"
+    )
+
+    #Estimate correlation between paired samples
+    correlation <- limma::duplicateCorrelation(SummarizedExperiment::assay(summarized_experiment), design, block = summarized_experiment$id)
+
+    #Fit linear models
+    fit <- limma::lmFit(
+        SummarizedExperiment::assay(summarized_experiment),
+        design, 
+        block = summarized_experiment$id,
+        correlation = correlation$consensus
+        )
+
+    #Set up contrasts
+    contrasts <- limma::makeContrasts(
+        time = post - pre,
+        levels = design
+    )
+
+    fit_contrasts <- limma::contrasts.fit(fit, contrasts)
+
+    fit_final <- limma::eBayes(fit_contrasts)
+
+    results <- limma::topTable(fit_final, coef = "time", number = Inf) %>% 
+            dplyr::mutate(
+                site_id = row.names(.),
+                q = qvalue::qvalue(.$P.Value)$qvalues,
+                regulated = ifelse(q < 0.05, "+", ""),
+                `-log10(p)` = -log10(P.Value)
+                )%>% 
+            dplyr::arrange(desc(logFC)) %>% 
+            dplyr::mutate(contrast = sum_exp) %>% 
+            dplyr::left_join(
+                gene_info,
+                by = "site_id"
+                ) %>% 
+            dplyr::select(
+                site_id,
+                logFC,
+                P.Value,
+                adj.P.Val,
+                q,
+                regulated,
+                `-log10(p)`,
+                contrast,
+                gene_symbols,
+                site,
+                residue
+            ) %>% 
+            dplyr::rename(
+                l2fc = logFC,
+                p = P.Value,
+                p_adj = adj.P.Val
+            )
+
+    results_list[[sum_exp]] <- results
+}
+
+#Extract results
+results_insulin <- results_list[["insulin"]]
+results_exercise <- results_list[["exercise"]]
+results_all <- dplyr::bind_rows(results_list)
+
+#Save
+saveRDS(results_insulin, here::here('data/results_insulin.rds'))
+saveRDS(results_exercise, here::here('data/results_exercise.rds'))
+saveRDS(results_all, here::here('data/results_all.rds'))
+```
+

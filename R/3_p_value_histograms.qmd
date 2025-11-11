@@ -1,0 +1,46 @@
+
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+suppressPackageStartupMessages({
+    library(ggplot2)
+    library(dplyr)
+})
+```
+
+```{r}
+results_insulin <- readRDS(here::here('data/results_insulin.rds'))
+results_exercise <- readRDS(here::here('data/results_exercise.rds'))
+```
+
+```{r}
+#Collect p-values in data frame
+df <- data.frame(
+    p = c(
+        results_insulin$p,
+        results_exercise$p
+        ), 
+    group = c(
+        rep("Insulin", nrow(results_insulin)),
+        rep("Exercise", nrow(results_exercise))
+        )
+    ) %>% 
+    dplyr::mutate(group = factor(group, levels = c(
+        "Insulin",
+        "Exercise"
+        )))
+
+#Plot histograms
+ggplot(df)+
+    geom_histogram(aes(x = p),bins = 20, fill = "lightgrey")+
+    labs(
+        x = "P value",
+        y = "Count")+
+    scale_x_continuous(breaks = seq(0, 1, 0.5))+
+    scale_y_continuous(breaks = seq(0, 5000, 1000))+
+    facet_grid(cols = vars(group))
+
+ggsave(here::here('data/figures/p_value_histograms/p_value_histograms.svg'), width = 150, height = 50, units = "mm")
+```

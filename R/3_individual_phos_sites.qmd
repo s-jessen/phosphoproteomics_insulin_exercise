@@ -1,0 +1,142 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(PhosR)
+  }
+)
+
+data(PhosphoSitePlus)
+
+gene_info <- readRDS(here::here('data/gene_info.rds'))
+se_ratios_insulin <- readRDS(here::here('data/se_ratios_insulin.rds'))
+se_ratios_exercise <- readRDS(here::here('data/se_ratios_exercise.rds'))
+```
+
+# Load data
+```{r}
+results_all <- readRDS(here::here('data/results_all.rds'))
+metadata <- readRDS(here::here('data/metadata.rds'))
+df_long_l2fc <- readRDS(here::here('data/df_long_l2fc.rds'))
+```
+
+```{r}
+#Specify kinase(s) of interest
+kinase <- PhosphoSite.human$RPS6KB1
+treatment_group <- "exercise"
+
+# Identify regulated sites of kinase
+regulated <- results_all %>% 
+    dplyr::filter(
+        contrast == treatment_group,
+        site_id %in% kinase,
+        regulated == "+") %>% 
+    dplyr::pull(site_id)
+
+#Create annotation df
+annotations <- df_long_l2fc %>% 
+    dplyr::filter(
+        treatment == treatment_group,
+        site_id %in% regulated) %>% 
+    dplyr::group_by(site_id) %>% 
+    dplyr::summarize(
+        y = max(l2fc),
+        mean = mean(l2fc), 
+        .groups = "drop"
+    ) %>% 
+    dplyr::mutate(annotation = '*')
+
+#Subset results
+results <- df_long_l2fc %>% 
+    dplyr::filter(
+        treatment == treatment_group,
+        site_id %in% kinase)
+
+#Plot
+ggplot(results, aes(x = forcats::fct_reorder(site_id, l2fc) , y = l2fc))+
+    geom_point()+
+    geom_violin(fill = NA)+
+    geom_hline(yintercept = 0, linetype = "dashed", linewidth = 0.25)+
+    geom_text(
+        data = annotations,
+        size = 10,
+        aes(
+            x = site_id,
+            y = y + 0.1,
+            label = annotation))+
+    theme(
+        axis.text.x = element_text(
+            angle = 90,
+            hjust = 1,
+            vjust = 0.5
+        )
+    )+
+    labs(
+        y = "Log2fold change",
+        x = NULL
+    )
+
+ggsave(here::here('data/figures/individual_plots/kinase_phosphosites/RPS6KB1.svg'), width = 100, height = 70, units = "mm")
+
+```
+
+Individual phosphosites
+```{r}
+phosphosite <- "REPS1;S709;"
+
+# Identify regulated sites of kinase
+regulated <- results_all %>% 
+    dplyr::filter(
+        site_id == phosphosite,
+        regulated == "+") %>% 
+    dplyr::distinct(site_id) %>% 
+    dplyr::pull(site_id)
+
+#Create annotation df
+annotations <- df_long_l2fc %>% 
+    dplyr::filter(site_id == phosphosite) %>% 
+    dplyr::group_by(treatment, site_id) %>% 
+    dplyr::summarize(
+        y = max(l2fc),
+        mean = mean(l2fc), 
+        .groups = "drop"
+    ) %>% 
+    dplyr::mutate(annotation = '*')
+
+#Subset results
+results <- df_long_l2fc %>% 
+    dplyr::filter(site_id == phosphosite)
+
+#Plot
+ggplot(results, aes(x = treatment, y = l2fc))+
+    geom_violin(aes(fill = treatment), alpha = 0.5)+
+    geom_point(position = position_dodge(width = 1))+
+    fill_manual_treatment+
+    scale_x_discrete(labels = c("exercise" = "Exercise", "insulin" = "Insulin"))+
+    geom_hline(yintercept = 0, linetype = "dashed", linewidth = 0.25)+
+    geom_text(
+        data = annotations,
+        size = 10,
+        aes(
+            x = treatment,
+            y = y + 0.1,
+            label = annotation))+
+    theme(
+        axis.text.x = element_text(
+            angle = 90,
+            hjust = 1,
+            vjust = 0.5
+        )
+    )+
+    labs(
+        y = "Log2fold change",
+        x = NULL,
+        title = phosphosite
+    )
+
+ggsave(here::here('data/figures/individual_plots/REPS1.svg'), width = 50, height = 50, units = "mm")
+
+```

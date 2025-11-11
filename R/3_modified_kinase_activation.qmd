@@ -1,0 +1,110 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(PhosR)
+  }
+)
+```
+
+# Load data
+```{r}
+data(PhosphoSitePlus)
+results_all <- readRDS(here::here('data/results_all.rds'))
+metadata <- readRDS(here::here('data/metadata.rds'))
+df_long_l2fc <- readRDS(here::here('data/df_long_l2fc.rds'))
+```
+
+```{r}
+#List to store data frames
+dfs <- list()
+
+for (treatment_group in c("insulin", "exercise")){
+
+sig_sites <- results_all %>% 
+    dplyr::filter(
+        contrast == treatment_group,
+        regulated == "+",
+        l2fc > 0) %>% 
+    dplyr::pull(site_id)
+
+df_phospho_site <- purrr::imap(PhosphoSite.human,
+    ~tibble::tibble(
+        kinase = .y,
+        site_id = .x
+    )) %>% 
+    purrr::list_rbind() %>% 
+    #Column of whether site is regulated
+    dplyr::mutate(regulated = site_id %in% sig_sites) %>% 
+    #Count number of sites annotated to kinase and number regulated
+    dplyr::group_by(kinase) %>% 
+    dplyr::summarize(
+        n_sites = dplyr::n(),
+        n_regulated = sum(regulated),
+        .groups = "drop"
+    ) %>% 
+    #Calculate percent of annotated sites regulated
+    dplyr::mutate(
+        percent = n_regulated / n_sites * 100,
+        treatment = treatment_group
+    ) %>% 
+    dplyr::filter(percent != 0)
+
+    dfs[[treatment_group]] <- df_phospho_site
+}
+
+#Combine exercise and insulin data
+df_plotting <- dplyr::bind_rows(dfs) %>% 
+    dplyr::mutate(kinase = forcats::fct_relevel(kinase, sort(unique(kinase))))
+
+#Plot colors
+kinase_signalome_color <- setNames(
+  grDevices::colorRampPalette(RColorBrewer::brewer.pal(10, "Accent"))(
+    length(unique(df_plotting$kinase))),
+    levels(df_plotting$kinase)
+)
+
+#Plot
+ggplot2::ggplot(df_plotting, aes(x = kinase, y = treatment)) + 
+    geom_point(aes(col = kinase, size = percent)) + 
+    scale_color_manual(values = kinase_signalome_color) + 
+    scale_size_continuous(
+      range = c(1, 7),
+      name = "% of phosphosites\nregulated by kinase"
+    ) + 
+    # scale_y_discrete(position = "right")+
+    scale_y_discrete(labels = c(
+        "exercise" = "Exercise",
+        "insulin" = "Insulin"))+
+    guides(
+      color = "none",
+      size = guide_legend(
+        title.position = "left"
+      ))+
+    theme_classic() + 
+    coord_cartesian(clip = "off") +
+    theme(
+      legend.position = "right",
+      legend.justification = "bottom", 
+      legend.direction = "vertical",
+      legend.title = element_text(angle = 90, vjust = 0.5, hjust = 0.5),
+      axis.line = element_blank(),
+      axis.title = element_blank(), 
+      axis.ticks = element_blank(),
+      axis.text.x = element_text(
+        angle = 90,
+        hjust = 1,
+        vjust = 0.5
+      ),
+      # panel.grid.major.y = element_line(color = "lightgrey"), 
+      panel.grid.major.x = element_line(color = "lightgrey"),
+      text = element_text(size = 8)
+      )
+
+#Save
+ggsave(here::here('data/figures/percent_kinase_substrates/plot.svg'), height = 50, width = 300, units = "mm")
+
+```

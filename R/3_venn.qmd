@@ -1,0 +1,48 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+suppressPackageStartupMessages({
+    library(tidyverse)
+    library(here)
+    library(venn)
+    library(eulerr)
+})
+```
+
+# Load data
+```{r}
+results_insulin <- readRDS(here::here('data/results_insulin.rds'))
+results_exercise <- readRDS(here::here('data/results_exercise.rds'))
+```
+
+# Venn
+```{r}
+sig_ins <- results_insulin %>% 
+    dplyr::filter(
+        regulated == "+",
+        l2fc > 0) %>% 
+    dplyr::pull(site_id)
+
+sig_ex <- results_exercise %>% 
+    dplyr::filter(
+        regulated == "+",
+        l2fc > 0) %>% 
+    dplyr::pull(site_id)
+
+# Plot euler
+venn <- plot(
+  eulerr::euler(
+    list(
+      INS = sig_ins,
+      EX = sig_ex
+    )
+  ),
+  fills = c("white", "firebrick3"), quantities = list(type = "counts"), legend = TRUE
+)
+
+# Save plot
+ggplot2::ggsave(here::here('data/figures/venn/regulated_ins_ex.svg'), width = 200, height = 200, units = "mm", plot = venn)
+```
+

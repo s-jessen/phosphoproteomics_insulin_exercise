@@ -1,0 +1,273 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(writexl)
+  library(readxl)
+  library(here)
+  library(PhosR)
+  library(ggrepel)
+})
+
+```
+
+```{r}
+#Load metadata
+metadata <- read.csv2(here::here('data-raw/metadata.csv'), header = T) %>% 
+  tibble::column_to_rownames("sample") %>% 
+  dplyr::mutate(sample = row.names(.)) %>% 
+  dplyr::mutate(across(everything(), as.factor)) %>% 
+  dplyr::mutate(condition = paste0(treatment, "_", time))
+
+#Save
+saveRDS(metadata, here::here('data/metadata.rds'))
+```
+
+# Data loading
+```{r}
+#Load and clean data
+df <- read.delim(here::here('data-raw/Combined_ins_ex.txt'), header = T) %>% 
+  dplyr::rename_with(snakecase::to_snake_case) %>% 
+  dplyr::mutate(across(1:20, as.numeric)) %>% 
+  #Filter contaminants and low confidence values
+  dplyr::filter(
+    reverse != '+',
+    potential_contaminant != '+',
+    localization_prob >= 0.75,
+    gene_names != ""
+    ) %>% 
+  #Build PhosR required columns
+  dplyr::mutate(gene_symbols = stringr::str_replace(gene_names, ";.*", "")) %>% 
+  dplyr::rename(
+    residue = amino_acid,
+    site = position,
+    sequence = sequence_window) %>%
+  dplyr::mutate(site_id = paste0(gene_symbols, ";", residue, site, ";")) %>% 
+  dplyr::mutate(site_id_seq = paste0(gene_symbols, ";", residue, site, ";", sequence)) %>% 
+  dplyr::mutate(across(1:20, ~ dplyr::na_if(., 0))) %>% 
+  tibble::column_to_rownames("unique_identifier")
+
+#Retrieve uid -> phosphosites mappings for later merging
+gene_info <- df %>% 
+  tibble::rownames_to_column("uid") %>% 
+  dplyr::select(
+    uid,
+    gene_symbols,
+    site,
+    residue,
+    sequence,
+    site_id,
+    site_id_seq
+    )
+
+#Set column names of data frame
+names(df)[1:20] <- paste0("s_", rep(1:20))
+
+#Extract samples columns and log2 transform
+phos_matrix <- df %>%
+  dplyr::select(starts_with("s_")) %>% 
+  log2()
+
+#Filtering for phosphosites that have complete coverage in at least one of the treatments
+phos_matrix_filtered <- PhosR::selectGrps(phos_matrix, grps = metadata$treatment, (1/1), n = 1)
+```
+
+# Phosphosite collapse
+```{r}
+#Collapse duplicate phosphosite entries
+phos_matrix_collapsed_tmp <- phos_matrix_filtered %>% 
+  tibble::rownames_to_column("uid") %>% 
+  dplyr::left_join(gene_info[,c("uid", "site_id")], by = "uid") %>% 
+  dplyr::select(-"uid")
+
+phos_matrix_collapsed_tmp2 <- as.matrix(dplyr::select(phos_matrix_collapsed_tmp, -site_id))
+
+row.names(phos_matrix_collapsed_tmp2) <- phos_matrix_collapsed_tmp$site_id
+
+phos_matrix_collapsed <- PhosR::phosCollapse(
+    phos_matrix_collapsed_tmp2,
+    row.names(phos_matrix_collapsed_tmp2),
+    stat = apply(abs(phos_matrix_collapsed_tmp2), 1, max),
+    by = "mid"
+    )
+
+```
+
+# Missing values plot
+```{r}
+#Create a new data frame containing only peptides with missing values
+df_missing <- phos_matrix_collapsed %>%
+  as.data.frame() %>% 
+  dplyr::filter(!complete.cases(.)) %>% #Removes rowswith no missing values
+  dplyr::mutate_all(~ ifelse(is.na(.), 0, 1)) #NA's replaced with 0 and everything else with 1
+
+svg(here::here('data/figures/data_validity/missing_values_heatmap.svg'), width = 100 / 25.4, height = 150 / 25.4)
+#Heatmap
+pheatmap(as.matrix(df_missing),
+            cluster_rows = T,
+            cluster_cols = T,
+            annotation_col = dplyr::select(metadata, c("treatment", "time")),
+            annotation_colors = list(
+              treatment = c(insulin = ins_color, exercise = ex_color),
+              time = c(pre = "#f1010e", post = "#799fcb")),
+            show_rownames = F,
+            color=colorRampPalette(c("white", "black"))(2),
+            #cellwidth =5,
+            border_color = NA,
+            legend = F,
+            annotation_legend = T
+            )
+dev.off()
+```
+
+# Convert to PhosphoExperiments
+```{r}
+##Build insulin PhosphoExperiment
+metadata_insulin <- metadata %>% dplyr::filter(treatment == "insulin")
+matrix_insulin <- phos_matrix_collapsed[,rownames(metadata_insulin)]
+matrix_insulin_complete <- matrix_insulin[complete.cases(matrix_insulin),]
+matrix_insulin_scaled <- PhosR::medianScaling(matrix_insulin_complete)
+
+#Get gene infos to match insulin matrix
+gene_info_insulin <- gene_info %>%
+  dplyr::filter(site_id %in% rownames(matrix_insulin_scaled)) %>%
+  dplyr::slice(match(rownames(matrix_insulin_scaled), site_id))
+
+#Build phosphoexperiment
+se_insulin <- PhosR::PhosphoExperiment(
+  assay = list(intensities = matrix_insulin_scaled), 
+  colData = metadata_insulin,
+  GeneSymbol = gene_info_insulin$gene_symbols,
+  Site = gene_info_insulin$site,
+  Residue = gene_info_insulin$residue,
+  Sequence = gene_info_insulin$sequence
+  )
+
+##Build exercise Phosphoexperiment
+metadata_exercise <- metadata %>% dplyr::filter(treatment == "exercise")
+matrix_exercise <- phos_matrix_collapsed[,rownames(metadata_exercise)]
+matrix_exercise_complete <- matrix_exercise[complete.cases(matrix_exercise),]
+matrix_exercise_scaled <- PhosR::medianScaling(matrix_exercise_complete)
+
+#Get gene infos to match exercise matrix
+gene_info_exercise <- gene_info %>%
+  dplyr::filter(site_id %in% rownames(matrix_exercise_scaled)) %>%
+  dplyr::slice(match(rownames(matrix_exercise_scaled), site_id))
+
+#Build phosphoexperiment
+se_exercise <- PhosR::PhosphoExperiment(
+  assay = list(intensities = matrix_exercise_scaled), 
+  colData = metadata_exercise,
+  GeneSymbol = gene_info_exercise$gene_symbols,
+  Site = gene_info_exercise$site,
+  Residue = gene_info_exercise$residue,
+  Sequence = gene_info_exercise$sequence
+  )
+
+#Save
+saveRDS(se_insulin, here::here('data/se_insulin.rds'))
+saveRDS(se_exercise, here::here('data/se_exercise.rds'))
+```
+
+# Create long form data
+## df_long
+```{r}
+se_list <- list("insulin" = se_insulin, "exercise" = se_exercise)
+dfs <- list()
+
+for (treatment in names(se_list)){
+
+  se <- se_list[[treatment]]
+
+  #Transform wide format to long format
+  df_long <- SummarizedExperiment::assay(se) %>% 
+    as.data.frame(make.names = F) %>% 
+    tibble::rownames_to_column('site_id') %>% 
+    tidyr::pivot_longer( 
+        cols = -'site_id',
+        names_to = 'sample',
+        values_to = 'abundance'
+    ) %>% 
+    dplyr::left_join(metadata, by = 'sample')
+
+  dfs[[treatment]] <- df_long
+}
+
+df_long <- dplyr::bind_rows(dfs)
+
+#Save
+saveRDS(df_long, here::here('data/df_long.rds'))
+```
+
+## df_long_l2fc
+```{r}
+df_long_l2fc <- df_long %>% 
+  dplyr::group_by(site_id, id, treatment) %>% 
+  dplyr::mutate(l2fc = abundance[time == 'post'] - abundance[time == 'pre']) %>% 
+  dplyr::ungroup() %>% 
+  dplyr::filter(time == 'post') %>% 
+  dplyr::select(-c('abundance', 'time')) %>% 
+  dplyr::relocate(
+    l2fc, .after = id
+  )
+
+#Save
+saveRDS(df_long_l2fc, here::here('data/df_long_l2fc.rds'))
+```
+
+## Save gene_info
+```{r}
+#Save gene_info for later use
+gene_info <- gene_info %>% 
+  dplyr::distinct(gene_symbols, site, residue, sequence, site_id, site_id_seq) %>% 
+  dplyr::filter(sequence != "AENTRQNGSNDSDRYSDNEEDSKIELKLEKR")
+
+saveRDS(gene_info, here::here('data/gene_info.rds'))
+```
+
+# Create ratios Summarized Experiment
+```{r}
+se_ratios_list <- list()
+
+for (comparison in c("insulin", "exercise")){
+  #Create wide format dataset
+  df_wide_ratios <- df_long_l2fc %>%
+    dplyr::filter(treatment == comparison) %>% 
+    dplyr::select(sample, l2fc, site_id) %>% 
+    tidyr::pivot_wider(
+        id_cols = site_id,
+        names_from = sample,
+        values_from = l2fc
+        ) %>%
+    dplyr::left_join(gene_info, by = "site_id") %>% 
+    tibble::column_to_rownames("site_id")
+
+  #Subset metadata for only pre-samples
+  metadata_ratios <- metadata %>% 
+      dplyr::filter(
+        time == "post",
+        treatment == comparison)
+
+  #Create new SE
+  se_ratios <- PhosR::PhosphoExperiment(
+    assay = list(ratios = dplyr::select(df_wide_ratios, starts_with("s_"))), 
+    colData = metadata_ratios,
+    GeneSymbol = df_wide_ratios$gene_symbols,
+    Site = df_wide_ratios$site,
+    Residue = df_wide_ratios$residue,
+    Sequence = df_wide_ratios$sequence
+    )
+
+  se_ratios_list[[comparison]] <- se_ratios
+}
+
+se_ratios_insulin <- se_ratios_list[["insulin"]]
+se_ratios_exercise <- se_ratios_list[["exercise"]]
+
+#Save
+saveRDS(se_ratios_insulin, here::here('data/se_ratios_insulin.rds')) 
+saveRDS(se_ratios_exercise, here::here('data/se_ratios_exercise.rds')) 
+```

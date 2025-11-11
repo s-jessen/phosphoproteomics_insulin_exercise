@@ -1,0 +1,161 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+library(tidyverse)
+library(writexl)
+library(readxl)
+library(here)
+library(PhosR)
+```
+
+```{r}
+#Load metadata
+metadata <- read.csv2(here::here('data-raw/metadata.csv'), header = T) %>% 
+  tibble::column_to_rownames("sample") %>% 
+  dplyr::mutate(sample = row.names(.)) %>% 
+  dplyr::mutate(across(everything(), as.factor)) %>% 
+  dplyr::mutate(condition = paste0(treatment, "_", time))
+
+#Save
+saveRDS(metadata, here::here('data/metadata.rds'))
+```
+
+# Data loading
+```{r}
+#Load data
+ppe <- read.csv(here::here('data-raw/Combined_ins_ex.txt'), sep = "\t", header = T)
+
+#### converting to numeric values
+ppe$Localization.prob <- as.numeric(gsub(",", ".", gsub("\\.", "", ppe$Localization.prob)))
+
+# delete reverse matches and potential contaminants
+del <- which(ppe[,"Reverse"]=="+" | ppe[,"Potential.contaminant"]=="+")
+ppe <- ppe[-del,]
+
+#Only keeping class 1 sites
+class_1_sites <- ppe$Localization.prob >= 0.75
+ppe <- ppe[class_1_sites,]
+
+#Rename columns after experiment name"
+names(ppe)[1:10] <- c("Basal_1", "Insulin_1","Basal_2", "Insulin_2","Basal_3", "Insulin_3","Basal_4", "Insulin_4","Basal_5", "Insulin_5")
+names(ppe)[11:20] <- c("Rest_1", "Exercise_1","Rest_2", "Exercise_2","Rest_3", "Exercise_3","Rest_4", "Exercise_4","Rest_5", "Exercise_5")
+
+Gene_index <- ppe[,c("Gene.names","Amino.acid","Position")]
+Gene_index <- paste(Gene_index$Gene.names,";",Gene_index$Amino.acid,Gene_index$Position, ";")
+Gene_index <- gsub("[[:space:]]", "", Gene_index) 
+ppe$Gene_index <- Gene_index
+```
+
+```{r}
+#### Log2 transform, removing missing values, medianScaling, ratio calculation ####
+ppe[, 1:20][ppe[, 1:20] == 0] <- NA
+ppe[,1:20] = as.matrix(log2(ppe[,1:20]))
+
+total2_grp = c(rep(1,10),rep(2,10))
+
+com_tot <- as.matrix(ppe[,1:20])
+rownames(com_tot) <- ppe$Unique.identifier
+
+filt_com_tot <- selectGrps(com_tot, total2_grp, 1, n=1)
+UID_names <- rownames(filt_com_tot)
+
+rownames(com_tot) <- Gene_index
+filt_com_tot <- selectGrps(com_tot, total2_grp, 1, n=1)
+
+filt_com_tot <- medianScaling(filt_com_tot)
+
+new_ratio <- cbind(filt_com_tot[,c(2,4,6,8,10)] - filt_com_tot[,c(1,3,5,7,9)], filt_com_tot[,c(12,14,16,18,20)] - filt_com_tot[,c(11,13,15,17,19)])
+
+com_grp <- c("ins","ins","ins","ins","ins","Ex","Ex","Ex","Ex","Ex")
+
+#### Batch correction/normalisation to phosphosites ####
+set.seed(123)
+
+data("SPSs")
+Human_SPSs <- SPSs
+
+design = model.matrix(~ com_grp - 1)
+ctl = which(rownames(new_ratio) %in% Human_SPSs)
+ppe_final_ins = RUVphospho(new_ratio, M=design, k = 2, ctl = ctl)
+
+new_proc_ins <- data.frame(cbind(filt_com_tot[,c(1,3,5,7,9)],filt_com_tot[,c(1,3,5,7,9)]+ppe_final_ins[,1:5]))
+new_proc_ex <- data.frame(cbind(filt_com_tot[,c(11,13,15,17,19)],filt_com_tot[,c(11,13,15,17,19)]+ppe_final_ins[,6:10]))
+colnames(new_proc_ins) <- c("Basal_1","Basal_2","Basal_3","Basal_4","Basal_5","Insulin_1","Insulin_2","Insulin_3","Insulin_4","Insulin_5")
+colnames(new_proc_ex) <- c("Rest","Rest","Rest","Rest","Rest","Exercise","Exercise","Exercise","Exercise","Exercise")
+
+rownames(new_proc_ins) <- UID_names
+rownames(new_proc_ex) <- UID_names
+
+#new_proc_ins <- new_proc_ins[,1:10]
+Data_setup_ins <- matrix(c("Basal","Basal","Basal","Basal","Basal","Insulin","Insulin","Insulin","Insulin","Insulin","1","2","3","4","5","1","2","3","4","5"), ncol = 10, byrow = TRUE) %>% t() %>% 
+  'colnames<-' (c("stimulus","Paired")) %>% data.frame()
+
+Data_setup_ex <- matrix(c("Rest","Rest","Rest","Rest","Rest","Exercise","Exercise","Exercise","Exercise","Exercise","1","2","3","4","5","1","2","3","4","5"), ncol = 10, byrow = TRUE) %>% t() %>% 
+  'colnames<-' (c("stimulus","Paired")) %>% data.frame()
+
+new_proc_ins <- selectGrps(new_proc_ins, Data_setup_ins$stimulus, 1, n=2)
+new_proc_ex <- selectGrps(new_proc_ex, Data_setup_ex$stimulus, 1, n=2)
+```
+
+PCA
+```{r}
+#### PCA Insulin ####
+t_exprs <- as.data.frame(t(new_proc_ins))
+t_exprs <- cbind(t_exprs, Data_setup_ins$stimulus)
+colnames(t_exprs)[9473] <- "Group"
+pca_res <- prcomp(t_exprs[,1:ncol(t_exprs)-1], scale. = TRUE)
+
+new_data_frame <- data.frame(pca_res$x)
+new_data_frame$Group <- factor(Data_setup_ins$stimulus)
+new_data_frame$Individual <- factor(Data_setup_ins$Paired)
+
+theme<-theme(axis.title = element_text(size = 20), axis.line = element_line(colour = "black")
+             ,panel.background = element_blank(),
+             panel.border=element_blank(), panel.grid.major = element_blank(),
+             panel.grid.minor = element_blank(),strip.background=element_blank(),
+             axis.text.x=element_text(colour="black", size = 18),
+             axis.text.y=element_text(colour="black", size = 18),
+             axis.ticks=element_line(colour="black"), legend.title = element_text(size=14),
+             legend.text = element_text(size = 12))
+
+
+percentage <- round(factoextra::get_eig(pca_res)$variance.percent, 2)
+percentage <- paste(colnames(new_data_frame), "(", paste( as.character(percentage), "%", ")", sep="") )
+
+ggplot(new_data_frame, aes(x=PC1,y=PC2, colour = Group, label=Individual)) + geom_point(aes(),size=3) + 
+  theme + labs(color='Group') + 
+  scale_color_manual(values=c("grey", "#b54a02")) + geom_text_repel(size=5) +
+  geom_line(aes(group = Individual), colour="#b54a02", size=0.1) +
+  xlab(percentage[1]) + ylab(percentage[2])
+
+#### PCA Exercise ####
+t_exprs <- as.data.frame(t(new_proc_ex))
+t_exprs <- cbind(t_exprs, Data_setup_ex$stimulus)
+colnames(t_exprs)[9318] <- "Group"
+pca_res <- prcomp(t_exprs[,1:ncol(t_exprs)-1], scale. = TRUE)
+
+new_data_frame <- data.frame(pca_res$x)
+new_data_frame$Group <- factor(Data_setup_ex$stimulus)
+new_data_frame$Individual <- factor(Data_setup_ex$Paired)
+
+theme<-theme(axis.title = element_text(size = 20), axis.line = element_line(colour = "black")
+             ,panel.background = element_blank(),
+             panel.border=element_blank(), panel.grid.major = element_blank(),
+             panel.grid.minor = element_blank(),strip.background=element_blank(),
+             axis.text.x=element_text(colour="black", size = 18),
+             axis.text.y=element_text(colour="black", size = 18),
+             axis.ticks=element_line(colour="black"), legend.title = element_text(size=14),
+             legend.text = element_text(size = 12))
+
+percentage <- round(factoextra::get_eig(pca_res)$variance.percent, 2)
+percentage <- paste(colnames(new_data_frame), "(", paste( as.character(percentage), "%", ")", sep="") )
+
+ggplot(new_data_frame, aes(x=PC1,y=PC2, colour = Group, label=Individual)) + geom_point(aes(),size=3) + 
+  theme + labs(color='Group') + 
+  scale_color_manual(values=c("#4444ab", "grey")) + geom_text_repel(size=5) +
+  geom_line(aes(group = Individual), colour="#4444ab", size=0.1) +
+  xlab(percentage[1]) + ylab(percentage[2])
+
+```

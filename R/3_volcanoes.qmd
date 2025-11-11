@@ -1,0 +1,65 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+suppressPackageStartupMessages({
+    library(dplyr)
+    library(ggplot2)
+    library(here)
+    library(patchwork)
+})
+```
+
+# Load data
+```{r}
+results_insulin <- readRDS(here::here('data/results_insulin.rds'))
+results_exercise <- readRDS(here::here('data/results_exercise.rds'))
+results_all <- readRDS(here::here('data/results_all.rds'))
+```
+
+# Volcanoes
+```{r}
+xlim_upper <- ceiling(max(abs(range(results_all$l2fc))))
+xlims <- c(-xlim_upper, xlim_upper)
+ylims <- c(0, ceiling(max(results_all$`-log10(p)`))+1)
+
+#Insulin
+labs <- c(
+    "RPS6;S236;",
+    "RPS6;T241;",
+    "TBC1D4;S341",
+    "TSC2;S939;",
+    "STIM1;S519;",
+    "RBM15;S741;"
+    )
+    
+volcano_insulin <- volcano_plot(
+    results_insulin,
+        ylim = ylims,
+        xlim = xlims,
+        labels = labs
+    )+
+    labs(title = "Insulin")
+
+#Exercise
+labs <- c(
+    "STIM1;S257;",
+    "ACACB;S222;",
+    "PDHA1;S300;"
+    )
+    
+volcano_exercise <- volcano_plot(
+    results_exercise,
+        ylim = ylims,
+        xlim = xlims,
+        labels = labs
+    )+
+    labs(title = "Exercise")
+
+#Collect into one figure
+volcano_plots <- (volcano_insulin | volcano_exercise)
+
+#Save volcanoes
+ggsave(here::here('data/figures/volcano_plots/volcano_plots.svg'), height = 50, units = "mm")
+```

@@ -1,0 +1,313 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(PhosR)
+  library(org.Hs.eg.db)
+  library(reactome.db)
+  library(directPA)
+  library(fs)
+  }
+)
+```
+
+# Load data
+```{r}
+data(PhosphoSitePlus)
+
+se_ratios_insulin <- readRDS(here::here('data/se_ratios_insulin.rds'))
+se_ratios_exercise <- readRDS(here::here('data/se_ratios_exercise.rds'))
+
+results_all <- readRDS(here::here('data/results_all.rds'))
+df_long_l2fc <- readRDS(here::here('data/df_long_l2fc.rds'))
+metadata <- readRDS(here::here('data/metadata.rds'))
+
+gene_info <- readRDS(here::here('data/gene_info.rds'))
+```
+
+# Prepare data
+```{r}
+#Select treatment
+treatment_group <- "exercise"
+
+if (treatment_group == "insulin"){
+  se_ratios <- se_ratios_insulin
+  } else {
+    se_ratios <- se_ratios_exercise
+  }
+
+#Create list of regulated phosphosites
+regulated_sites <- results_all %>% 
+    dplyr::filter(
+      regulated == '+',
+      contrast == treatment_group,
+      l2fc > 1
+    ) %>% 
+    dplyr::pull(site_id) %>% 
+    unique()
+
+#Extract the ratio matrix
+phos_matrix_tmp <- SummarizedExperiment::assay(se_ratios)
+
+#Retrieve indices for regulated sites in se
+idx <- which(row.names(phos_matrix_tmp) %in% regulated_sites)
+
+#Subset phos_matrix and z-score
+phos_matrix_tmp2 <- phos_matrix_tmp[idx,] %>% 
+    t() %>% 
+    scale() %>% 
+    t()
+
+#Subset for only the correct treatment
+phos_matrix <- phos_matrix_tmp2[,rownames(metadata)[metadata$treatment == treatment_group & metadata$time == "post"]]
+
+#Extract sequence information
+phos_sequences <- PhosR::Sequence(se_ratios)[rownames(phos_matrix)]
+
+# Kinase substrate score
+set.seed(1)
+kinase_matrices <- PhosR::kinaseSubstrateScore(
+  substrate.list = PhosphoSite.human,
+  mat = phos_matrix,
+  seqs = phos_sequences,
+  numMotif = 5,   # number of top kinase motifs to consider
+  numSub = 1,     # number of top substrates per kinase
+  verbose = TRUE,
+  species = "human"
+)
+
+kin_motif_score_matrix <- kinase_matrices$motifScoreMatrix
+kin_profile_score_matrix <- kinase_matrices$profileScoreMatrix
+kin_combined_score_matrix <- kinase_matrices$combinedScoreMatrix
+kin_ks_activity_matrix <- kinase_matrices$ksActivityMatrix
+kin_weights <- kinase_matrices$weights
+
+#Obtain kinase prediction matrix
+kinase_prediction_matrix <- kinaseSubstratePred(kinase_matrices, top=30, verbose = T)
+```
+
+## Convert kinase_matrices heatmap to complexHeatmap
+```{r}
+#Load kinase family annotation table from PhosR
+utils::data("KinaseFamily", envir = environment())
+
+#Extract top-n sites
+mat <- kinase_matrices$combinedScoreMatrix
+
+all_sites <- c()
+for (i in seq_len(ncol(mat))) {
+  # Get top N sites for each kinase
+  top_sites <- names(sort(mat[, i], decreasing = TRUE)[seq_len(3)]) #top
+  all_sites <- union(all_sites, top_sites)
+}
+
+#Subset matrix and annotation consistently (exactly like PhosR)
+o <- intersect(colnames(mat), rownames(KinaseFamily))
+mat_sub <- mat[all_sites, o, drop = FALSE]
+
+# Define kinases present in both matrix and annotation table
+keep_kinases <- intersect(colnames(mat_sub), rownames(KinaseFamily))
+
+annot_df <- data.frame(
+  group = as.factor(KinaseFamily[o, "kinase_group"]),
+  family = as.factor(KinaseFamily[o, "kinase_family"])
+)
+rownames(annot_df) <- o
+
+annot_df <- data.frame(
+  group = as.factor(KinaseFamily[keep_kinases, "kinase_group"]),
+  family = as.factor(KinaseFamily[keep_kinases, "kinase_family"])
+)
+rownames(annot_df) <- keep_kinases
+
+#Convert annotation to ComplexHeatmap annotation
+group_levels  <- levels(annot_df$group)
+family_levels <- levels(annot_df$family)
+
+group_colors  <- setNames(viridis::viridis(length(group_levels), option = "D"), group_levels)
+family_colors <- setNames(viridis::viridis(length(family_levels), option = "C"), family_levels)
+
+col_ha <- ComplexHeatmap::HeatmapAnnotation(
+  df = annot_df,
+  col = list(
+    group = group_colors,
+    family = family_colors
+  ),
+  annotation_name_side = "left"
+)
+
+# Heatmap colors
+vals <- range(mat_sub, na.rm = TRUE)
+
+pheatmap_colors <- colorRampPalette(c("#2166AC", "white", "#FFF200", "#B2182B"))(100)
+
+col_fun <- circlize::colorRamp2(
+  seq(vals[1], vals[2], length.out = 100),
+  pheatmap_colors
+)
+
+#Create heatmap
+ht <- ComplexHeatmap::Heatmap(
+  mat_sub,
+  name = "score",
+  col = col_fun,
+  cluster_rows = TRUE,
+  cluster_columns = TRUE,
+  top_annotation = col_ha,
+  show_row_names = TRUE,
+  show_column_names = TRUE,
+  row_names_gp = grid::gpar(fontsize = 6),
+  column_names_gp = grid::gpar(fontsize = 7),
+  heatmap_legend_param = list(title = "Combined\nScore"),
+  rect_gp = grid::gpar(col = "white", lwd = 0.5)
+)
+
+#Save heatmap
+#Ensure plot output folder exists
+fs::dir_create(here::here('data/figures/kinaseSubstrateScore'))
+svg(here::here(paste0("data/figures/kinaseSubstrateScore/heatmap_", treatment_group, ".svg")), width = 8, height = 10)
+ht <- ComplexHeatmap::draw(ht, annotation_legend_side = "right")
+dev.off()
+```
+
+## Run signalomes
+```{r}
+#Signalome 
+if (treatment_group == "insulin"){
+  kinaseOI <- c("FGFR1", "ERBB2")
+} else{
+  kinaseOI = c("RPS6KA3", "AKT1")
+}
+
+n_modules <- 5
+
+svg(here::here(paste0('data/figures/signalomes/signalome_plot_', treatment_group, '.svg')))
+signalomes_results <- Signalomes(KSR=kinase_matrices, 
+                                predMatrix=kinase_prediction_matrix, 
+                                exprsMat=phos_matrix, 
+                                KOI= kinaseOI,
+                                module_res = n_modules,
+                                verbose = T)
+dev.off()
+
+# Modified source code for signalome plot
+#Prepare colors
+my_color_palette <- grDevices::colorRampPalette(RColorBrewer::brewer.pal(8, "Accent"))
+kinase_all_color <- my_color_palette(ncol(kinase_matrices$combinedScoreMatrix))
+names(kinase_all_color) <- colnames(kinase_matrices$combinedScoreMatrix)
+kinase_signalome_color <- kinase_all_color[colnames(kinase_prediction_matrix)]
+
+#Prepare data (modified source code from PhosR)
+df_balloon <- signalomes_results$kinaseSubstrates %>%
+  # Convert list to long tibble
+  purrr::imap(~ tibble(
+    value = .x,
+    ind = .y
+  )) %>%
+  purrr::list_rbind() %>% 
+  # Add module assignments
+  dplyr::mutate(cluster = signalomes_results$proteinModule[value]) %>%
+  dplyr::filter(!is.na(cluster)) %>%
+  # Count how many substrates per kinase/module
+  dplyr::count(cluster, ind, name = "n") %>%
+  # Spread to wide form and replace missing with 0
+  tidyr::pivot_wider(names_from = ind, values_from = n, values_fill = 0) %>%
+  # Convert counts to within-row percentages
+  dplyr::rowwise() %>%
+  dplyr::mutate(
+  dplyr::across(-cluster, ~ .x / sum(dplyr::c_across(-cluster)) * 100)
+  ) %>%
+  dplyr::ungroup() %>% 
+  # Back to long format for plotting
+  tidyr::pivot_longer(
+    cols = -cluster,
+    names_to = "ind",
+    values_to = "n"
+  ) %>%
+  dplyr::mutate(
+    cluster = as.factor(cluster),
+    ind = as.factor(ind)
+  )
+
+module_colors <- tibble::tibble(
+  cluster = sort(unique(df_balloon$cluster)),
+  module_color = viridis::viridis(length(unique(df_balloon$cluster)))
+)
+
+module_bar <- module_colors %>%
+  dplyr::mutate(y = 0)
+
+ggplot2::ggplot(df_balloon, aes(x = cluster, y = ind)) + 
+    geom_point(aes(col = ind, size = n)) + 
+    scale_color_manual(values = kinase_signalome_color) + 
+    geom_tile(data = module_bar, aes(x = cluster, y = y, fill = module_color),
+            height = 0.4, width = 0.6, inherit.aes = FALSE) + 
+    scale_fill_identity()+
+    scale_size_continuous(
+      range = c(1, 7),
+      name = "% of phosphosites\nregulated by kinase"
+    ) + 
+    scale_y_discrete(position = "right")+
+    scale_x_discrete(breaks = 1:n_modules)+
+    guides(
+      color = "none",
+      size = guide_legend(
+        title.position = "left"
+      ))+
+    theme_classic() + 
+    coord_cartesian(clip = "off") +
+    theme(
+      legend.position = "left",
+      legend.justification = "bottom", 
+      legend.direction = "vertical",
+      legend.title = element_text(angle = 90, vjust = 0.5, hjust = 0.5),
+      axis.line = element_blank(),
+      axis.title = element_blank(), 
+      axis.ticks = element_blank(),
+      panel.grid.major.x = element_line(color = "lightgrey"), 
+      panel.grid.minor.x = element_blank(),
+      text = element_text(size = 8)
+      )
+
+# plotSignalomeMap(signalomes = signalomes_results, color = kinase_signalome_color)
+ggsave(here::here(paste0('data/figures/signalomes/signalome_balloon_plot_', treatment_group, '.svg')), width = 85, height = 100, units = "mm")
+```
+
+## Kinase network
+```{r}
+svg(here::here(paste0('data/figures/signalomes/kinase_network_', treatment_group, '.svg')))
+plotKinaseNetwork(
+  KSR = kinase_matrices,
+   predMatrix = kinase_prediction_matrix, 
+   threshold = 0.9, 
+   color = kinase_all_color,
+   type = "chord",
+   verbose = T)
+dev.off()
+```
+
+## Kinase prediction scores
+```{r}
+site = "MAPK14;Y182;"
+
+site_score <- kin_combined_score_matrix %>% 
+  as.data.frame() %>% 
+  tibble::rownames_to_column("phosphosite") %>% 
+  tidyr::pivot_longer(
+    cols = -"phosphosite",
+    names_to = "kinase",
+    values_to = "score"
+  ) %>% 
+  dplyr::filter(phosphosite == site)
+
+ggplot(site_score, aes(x = score, y = forcats::fct_reorder(kinase, score)))+
+  geom_bar(stat = "identity")+
+  labs(
+    x = "Score",
+    y = NULL,
+    title = site
+  )
+```

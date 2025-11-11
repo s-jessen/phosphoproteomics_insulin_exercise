@@ -1,0 +1,132 @@
+
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+suppressPackageStartupMessages({
+    library(tidyverse)
+    library(ComplexHeatmap)
+    library(circlize)
+    library(PhosR)
+})
+
+```
+
+Load 
+```{r}
+results_insulin <- readRDS(here::here('data/results_insulin.rds'))
+results_exercise <- readRDS(here::here('data/results_exercise.rds'))
+
+se_insulin <- readRDS(here::here('data/se_insulin.rds'))
+se_exercise <- readRDS(here::here('data/se_exercise.rds'))
+
+df_long_l2fc <- readRDS(here::here('data/df_long_l2fc.rds'))
+metadata <- readRDS(here::here('data/metadata.rds'))
+```
+
+```{r}
+for (current_treatment in c("insulin", "exercise")){
+
+    metadata_subset <- metadata %>% dplyr::filter(treatment == current_treatment)
+
+    #Prepare heatmap matrix -------------------------------------------------
+    if(current_treatment == "insulin"){
+        df <- SummarizedExperiment::assay(se_insulin)
+    } else {
+        df <- SummarizedExperiment::assay(se_exercise)
+    }
+
+    distances <- cor(df, method = "pearson", use = "complete.obs")
+
+    #Create heatmap ---------------------------------------------------------
+    #Define legend colors
+    heatmap_colors <- circlize::colorRamp2(c(
+        min(distances),
+        max(distances)),
+        c("white", "#B2182B"))
+
+    #Create group annotations
+    treatment_colors <- list(group = c(
+        "insulin" = ins_color,
+        "exercise" = ex_color
+    ))
+
+    #Create id annotations
+    ids <- unique(metadata_subset$id)
+    palette <- grDevices::colorRampPalette(
+        RColorBrewer::brewer.pal(12, "Set3"))(length(ids))
+    id_col <- setNames(palette, ids)
+    id_colors <- list(id = id_col)
+
+    #Create time annotations
+    time_colors <- list(time = c(
+        "pre" = "#589ac8",
+        "post" = "#61b761"
+    ))
+
+    #Set column annotations
+    col_annotation <- ComplexHeatmap::columnAnnotation(
+        group = as.factor(metadata_subset$treatment),
+        id = as.factor(metadata_subset$id),
+        time = as.factor(metadata_subset$time),
+        col = c(treatment_colors, id_colors, time_colors),
+        show_legend = FALSE,
+        show_annotation_name = TRUE
+    )
+
+    #Set row annotations
+    row_annotation <- ComplexHeatmap::rowAnnotation(
+        group = as.factor(metadata_subset$treatment),
+        id    = as.factor(metadata_subset$id),
+        time = as.factor(metadata_subset$time),
+        col   = c(treatment_colors, id_colors, time_colors),
+        show_legend = FALSE,
+        show_annotation_name = TRUE
+    )
+
+    #Create legends
+    legend_cor <- ComplexHeatmap::Legend(
+        title = "Correlation coef.",
+        col_fun = heatmap_colors
+    )
+
+    legend_groups <- ComplexHeatmap::Legend(
+        title = "Groups",
+        at = c("ins", "ex"),
+        labels = c("Insulin", "Exercise"),
+        legend_gp = gpar(
+            fill = c(
+                ins_color,
+                ex_color
+            )
+        )
+    )
+
+    stacked_legends <- ComplexHeatmap::packLegend(
+        legend_cor,
+        legend_groups,
+        direction = "vertical"
+    )
+
+    #Create heatmap 
+    heatmap <- ComplexHeatmap::Heatmap(
+        as.matrix(distances),
+        col = heatmap_colors,
+        show_row_names = FALSE,
+        show_column_names = FALSE,
+        clustering_method_columns = "ward.D2",
+        clustering_method_rows = "ward.D2",
+        column_title = "Sample correlations",
+        row_dend_width = unit(15, "mm"),
+        border = TRUE,
+        top_annotation = col_annotation,
+        left_annotation = row_annotation,
+        show_heatmap_legend = FALSE
+        )
+
+    svg(here::here(paste0('data/figures/sample_correlations/sample_correlations_', current_treatment, '.svg')), width = 8, height = 6)
+    ComplexHeatmap::draw(heatmap, annotation_legend_list = list(stacked_legends))
+    dev.off()
+}
+```

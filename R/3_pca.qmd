@@ -1,0 +1,122 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+suppressPackageStartupMessages({
+    library(dplyr)
+    library(ggplot2)
+    library(here)
+    library(PhosR)
+    })
+
+```
+
+```{r}
+se_ratios_insulin <- readRDS(here::here('data/se_ratios_insulin.rds'))
+se_ratios_exercise <- readRDS(here::here('data/se_ratios_exercise.rds'))
+df_long_l2fc <- readRDS(here::here('data/df_long_l2fc.rds'))
+metadata <- readRDS(here::here('data/metadata.rds'))
+```
+
+# PCA
+```{r}
+#Maintain only phosphosites identified in both conditions
+insulin <- SummarizedExperiment::assay(se_ratios_insulin) %>% tibble::rownames_to_column("site_id")
+exercise <- SummarizedExperiment::assay(se_ratios_exercise) %>% tibble::rownames_to_column("site_id")
+
+df <- dplyr::inner_join(insulin, exercise, by = "site_id") %>% 
+  tibble::column_to_rownames("site_id") %>% 
+  t()
+
+#Run PCA
+pca <- prcomp(df, scale = T, center = T)
+
+#Retrieve plotting
+x <- pca$x %>% 
+    as.data.frame() %>% 
+    tibble::rownames_to_column("sample") %>% 
+    dplyr::left_join(metadata, by = "sample")
+
+#Retrieve convex hull (for plotting)
+hulls <- x %>%
+  dplyr::group_by(condition) %>%
+  dplyr::slice(chull(PC1, PC2))
+
+#Retrieve variance explained for each PC
+variance_explained <- (pca$sdev^2) / (sum(pca$sdev^2)) * 100
+
+#PCA plot
+ggplot(x, aes(x = PC1, y = PC2, color = condition, fill = condition))+
+    geom_point(size = 3)+
+    geom_polygon(data = hulls, aes(fill = condition), alpha = 0.2, color = NA) + #Convex hull
+    color_manual_condition+
+    fill_manual_condition+
+    guides(fill = "none")+
+    labs(
+      x = paste0("PC1 (", round(variance_explained[1], 1), "%)"),
+      y = paste0("PC2 (", round(variance_explained[2], 1), "%)")
+    )
+
+ggsave(here::here('data/figures/pca/pca_plot_l2fc.svg'), height = 50, width = 60, units = "mm")
+
+#Scree plot
+df_scree <- data.frame(
+    pc = seq(1:length(pca$sdev)),
+    variance_explained = variance_explained
+    ) %>% 
+    dplyr::filter(pc <= 10)
+
+ggplot(df_scree, aes(x = pc, y = variance_explained))+
+  geom_col(fill = "grey")+
+  labs(x = "PC", y = "Variance explained (%)")
+
+ggsave(here::here('data/figures/pca/scree_plot.svg'), height = 50, width = 60, units = "mm")
+```
+
+# PCA for each group separately
+```{r}
+#Run PCA
+pca <- prcomp(t(SummarizedExperiment::assay(se_exercise)), scale = T, center = T)
+
+#Retrieve plotting
+x <- pca$x %>% 
+    as.data.frame() %>% 
+    tibble::rownames_to_column("sample") %>% 
+    dplyr::left_join(metadata, by = "sample")
+
+#Retrieve convex hull (for plotting)
+hulls <- x %>%
+  dplyr::group_by(condition) %>%
+  dplyr::slice(chull(PC1, PC2))
+
+#Retrieve variance explained for each PC
+variance_explained <- (pca$sdev^2) / (sum(pca$sdev^2)) * 100
+
+#PCA plot
+ggplot(x, aes(x = PC1, y = PC2, color = condition, fill = condition))+
+    geom_point(size = 3)+
+    geom_polygon(data = hulls, aes(fill = condition), alpha = 0.2, color = NA) + #Convex hull
+    color_manual_condition+
+    fill_manual_condition+
+    guides(fill = "none")+
+    labs(
+      x = paste0("PC1 (", round(variance_explained[1], 1), "%)"),
+      y = paste0("PC1 (", round(variance_explained[2], 1), "%)")
+    )
+
+#ggsave(here::here('data/figures/pca/pca_plot_l2fc.svg'), height = 50, width = 60, units = "mm")
+
+#Scree plot
+df_scree <- data.frame(
+    pc = seq(1:length(pca$sdev)),
+    variance_explained = variance_explained
+    ) %>% 
+    dplyr::filter(pc <= 10)
+
+ggplot(df_scree, aes(x = pc, y = variance_explained))+
+  geom_col(fill = "grey")+
+  labs(x = "PC", y = "Variance explained (%)")
+
+#ggsave(here::here('data/figures/pca/scree_plot.svg'), height = 50, width = 60, units = "mm")
+```

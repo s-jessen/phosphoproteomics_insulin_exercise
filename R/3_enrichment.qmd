@@ -1,0 +1,158 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+library(tidyverse)
+library(PhosR)
+library(org.Hs.eg.db)
+library(reactome.db)
+library(annotate)
+library(tidytext)
+library(directPA)
+library(fs)
+```
+
+# Load data
+```{r}
+results_insulin <- readRDS(here::here('data/results_insulin.rds'))
+results_exercise <- readRDS(here::here('data/results_exercise.rds'))
+
+df_long_l2fc <- readRDS(here::here('data/df_long_l2fc.rds'))
+metadata <- readRDS(here::here('data/metadata.rds'))
+```
+
+# Create matrix with log2fold changes
+```{r}
+log2foldchanges <- dplyr::full_join(
+    results_insulin,
+    results_exercise,
+    by = c("site_id"),
+    suffix = (c(.x = "_insulin", .y = "_exercise"))
+    ) %>% 
+    dplyr::rename(
+      insulin = l2fc_insulin,
+      exercise = l2fc_exercise
+    ) %>% 
+    tibble::column_to_rownames("site_id") %>% 
+    dplyr::select(c(insulin, exercise)) %>% 
+    as.matrix()
+
+#Use gene-centric approach (max phosphorylated site from each gene is used)
+log2foldchanges_gene_centric <- PhosR::phosCollapse(
+  log2foldchanges,
+  id = gsub(";.+", "", rownames(log2foldchanges)),
+  stat = apply(abs(log2foldchanges), 1, max),
+  by = "max"
+)
+```
+
+# Retrieve reactome pathways
+```{r}
+#Reactome → list of HGNC symbols (uppercase) for Homo sapiens
+pathways <- as.list(reactomePATHID2EXTID) 
+path_names <- as.list(reactomePATHID2NAME)
+name_id <- match(names(pathways), names(path_names))
+names(pathways) <- unlist(path_names)[name_id]
+
+pathways = pathways[which(grepl("Homo sapiens", names(pathways), ignore.case = TRUE))]
+
+pathways = lapply(pathways, function(path) {
+    gene_name = unname(annotate::getSYMBOL(path, data = "org.Hs.eg.db"))
+    toupper(unique(gene_name))
+})
+```
+
+# Run ranked enrichment analysis
+```{r}
+results_list <- list()
+
+for (treatment in c("insulin", "exercise")){
+
+  df <- log2foldchanges_gene_centric[,treatment]
+  df <- df[!is.na(df)]
+  
+  #Run enrichment
+  rank_enrich <- PhosR::pathwayRankBasedEnrichment(
+      df, 
+      annotation = pathways, 
+      alter = "greater") %>%
+    as.data.frame() %>% 
+    tibble::rownames_to_column("pathway") %>% 
+    dplyr::mutate(
+      pathway = stringr::str_replace(pathway, "Homo.sapiens..", ""),
+      pathway = gsub("\\.", " ", pathway),
+      treatment = treatment)
+
+  #Append to results_list
+  results_list[[treatment]] <- rank_enrich
+}
+
+#Combine and tidy results
+enrichment_results <- dplyr::bind_rows(results_list) %>% 
+  dplyr::mutate(pvalue = as.numeric(pvalue)) %>% 
+  dplyr::group_by(treatment) %>% 
+  dplyr::slice_min(order_by = pvalue, n = 25) %>% 
+  dplyr::ungroup() %>% 
+  dplyr::mutate(pathway = tidytext::reorder_within(pathway, within = treatment, by = -pvalue))
+
+#Save as csv
+fs::dir_create(here::here('data/supplementary/enrichment/'), recurse = T)
+write.csv(dplyr::bind_rows(results_list), here::here('data/supplementary/enrichment/reactome_enrichment.csv'))
+
+#Plot
+ggplot(enrichment_results, aes(x = -log10(pvalue), y = pathway))+
+  geom_bar(stat = "identity")+
+  facet_wrap(
+    ~treatment,
+    scales = "free",
+    labeller = as_labeller(c(
+      insulin = "Insulin",
+      exercise = "Exercise"
+      )))+
+  tidytext::scale_y_reordered()+
+  labs(
+    x = NULL,
+    y = NULL
+  )
+
+#Save plot
+ggsave(here::here('data/figures/enrichment_analysis/gene_centric_ranked.svg'), width = 250, height = 100, units = "mm")
+```
+
+# Direction pathway analysis
+```{r}
+#Load annotations of kinases and their corresponding phosphosites in humans
+data(PhosphoSitePlus)
+
+svg(here::here('data/figures/direct_pa/direct_pa_plot.svg'))
+par(mfrow=c(2,2))
+insulin_regulated_kinases <- directPA::directPA(log2foldchanges[,c("insulin", "exercise")], direction = 0, 
+                 annotation = PhosphoSite.human, 
+                 main="Insulin up-regulated")
+
+exercise_regulated_kinases <- directPA::directPA(log2foldchanges[,c("insulin", "exercise")], direction = pi/2, 
+                 annotation = PhosphoSite.human, 
+                 main="Exercise up-regulated")
+
+both_regulated_kinases <- directPA::directPA(log2foldchanges[,c("insulin", "exercise")], direction = pi/4, 
+                 annotation = PhosphoSite.human, 
+                 main="Co-up-regulated")
+
+diff_regulated_kinases <- directPA::directPA(log2foldchanges[,c("insulin", "exercise")], direction = 7*pi/4, 
+                 annotation = PhosphoSite.human, 
+                 main="Differentially upregulated")
+par(mfrow=c(1,1))
+dev.off()
+```
+
+# Perturbation analysis
+```{r}
+svg(here::here('data/figures/perturbation_analysis/perturbation.svg'), width = 10, height = 8)
+
+perturbPlot2d(log2foldchanges[,c("insulin", "exercise")],
+  annotation = PhosphoSite.human,
+  xlim = c(-7, 4), ylim = c(-2,5), cex = 1)
+
+dev.off()
+```

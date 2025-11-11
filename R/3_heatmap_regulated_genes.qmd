@@ -1,0 +1,136 @@
+```{r}
+source("renv/activate.R")
+source("R/functions.R")
+source("R/settings.R")
+
+library(dplyr)
+library(ggplot2)
+library(ComplexHeatmap)
+library(circlize)
+```
+
+# Load data
+```{r}
+results_all <- readRDS(here::here('data/results_all.rds'))
+results_interaction <- readRDS(here::here('data/results_interaction.rds'))
+
+df_long_l2fc <- readRDS(here::here('data/df_long_l2fc.rds'))
+metadata <- readRDS(here::here('data/metadata.rds'))
+```
+
+```{r}
+#Create vector of regulated genes
+regulated <- results_all %>% 
+    dplyr::filter(regulated == "+") %>% 
+    dplyr::distinct(site_id) %>% 
+    dplyr::pull(site_id)
+
+#Create expression df from computed log2fold changes
+df_heatmap <- df_long_l2fc %>% 
+    tidyr::pivot_wider(
+        id_cols = 'site_id',
+        names_from = 'sample',
+        values_from = 'l2fc'
+    ) %>% 
+    tibble::column_to_rownames('site_id') %>% 
+    dplyr::mutate(dplyr::across(where(is.numeric), ~ tidyr::replace_na(., 0))) %>%
+    dplyr::filter(row.names(.) %in% regulated) %>% 
+    as.matrix() %>% 
+    scale()
+
+#Adjust metadata (remove pre)
+metadata_l2fc <- metadata %>% 
+    dplyr::filter(time == 'post')
+```
+
+Create heatmap
+```{r}
+#Define legend color spectrum
+heatmap_colors <- circlize::colorRamp2(c(-2, 0, 2), c("#2166AC", "white", "#B2182B"))
+
+#Create group annotations
+treatment_colors <- list(group = c(
+    "insulin" = ins_color,
+    "exercise" = ex_color
+        )
+    )
+
+col_annotation <- ComplexHeatmap::columnAnnotation(
+    group = as.factor(metadata_l2fc$treatment),
+    col = treatment_colors,
+    show_legend = FALSE,
+    show_annotation_name = FALSE
+    )
+
+#Create legends
+legend_expression <- ComplexHeatmap::Legend(
+    title = "Z-score",
+    col_fun = heatmap_colors
+    )
+
+legend_groups <- ComplexHeatmap::Legend(
+    title = "Groups",
+    at = c("ins", "ex"),
+    labels = c("Insulin", "Exercise"),
+    legend_gp = gpar(
+        fill = c(
+            ins_color,
+            ex_color
+        )
+    )
+)
+
+stacked_legends <- ComplexHeatmap::packLegend(
+    legend_expression,
+    legend_groups,
+    direction = "vertical"
+)
+
+#Select site_ids for row annotation (if desired)
+site_ids <- c(
+    "TTN;T33762;",
+    "MAPK14;T180;",
+    "AKT1S1;T246;",
+    "TBC1D4;S754;",
+    "TBC1D4;S757;",
+    "TBC1D4;S666;",
+    "RPS6KA3;S227;",
+    "RPS6KA3;S715;",
+    "RPS6KA3;S369;"
+    )
+
+row_indices <- match(site_ids, row.names(df_heatmap)) #Retrieve row indices of selected genes
+
+row_annotations <- ComplexHeatmap::rowAnnotation(
+    genes = anno_mark(at = row_indices,
+    labels = site_ids,
+    labels_gp = gpar(fontsize = 8, fontface = "italic"))
+    ) 
+
+#Set seed for reproducible kmeans clustering
+set.seed(42)
+
+#Create heatmap 
+heatmap <- ComplexHeatmap::Heatmap(
+    df_heatmap,
+    col = heatmap_colors,
+    show_row_names = FALSE,
+    show_column_names = FALSE,
+    clustering_method_columns = "ward.D2",
+    clustering_method_rows = "ward.D2",
+    column_title = "Differentially expressed genes",
+    row_dend_width = unit(15, "mm"),
+    column_km = 2,
+    row_km = 4,
+    # column_split = 2,
+    # row_split = 4,
+    border = TRUE,
+    top_annotation = col_annotation,
+    right_annotation = row_annotations,
+    show_heatmap_legend = FALSE
+    )
+
+svg(here::here('data/figures/heatmap/heatmap.svg'), width = 4, height = 7)
+ht <- ComplexHeatmap::draw(heatmap, annotation_legend_list = list(stacked_legends))
+dev.off()
+```
