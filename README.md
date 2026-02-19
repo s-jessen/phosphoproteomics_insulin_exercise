@@ -155,7 +155,7 @@ dev.off()
 
 ![Missing values. White = 'missing', black = 'valid'](data/figures/readme_plots/missing_values_heatmap.svg)
 
-There is a huge difference in the distribution of missing values between the two runs, and many phosphosites which are detected in all `insulin` samples are not detected in the `exercise` samples and vice versa.
+White denotes missing value, whereas black denotes valid values. There is a noteiceably difference in the distribution of missing values between the two runs, and many phosphosites which are detected in all `insulin` samples are not detected in the `exercise` samples and vice versa.
 
 Because of the differences in sample intensity distributions and missing values, from here on out we split the data into `insulin` and `exercise` data sets.
 
